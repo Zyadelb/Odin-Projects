@@ -1,4 +1,4 @@
-package main
+package Hellope
 
 import "core:fmt"
 
