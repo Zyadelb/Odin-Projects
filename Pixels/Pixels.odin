@@ -1,4 +1,4 @@
-package pixels
+package Pixels
 
 import fmt "core:fmt"
 import runtime "base:runtime"
