@@ -576,13 +576,13 @@ draw_triangle :: proc(width: i32, height: i32) {
 }
 
 SetColor :: proc(width: i32, height: i32, x: i32, y: i32, true_coordinates: Coords_i32) {
-    dist_red := math.sqrt_f32(cast(f32)((x-true_coordinates.x1)*(x-true_coordinates.x1)+(y-true_coordinates.y1)*(y-true_coordinates.y1)))
+    dist_blue := math.sqrt_f32(cast(f32)((x-true_coordinates.x1)*(x-true_coordinates.x1)+(y-true_coordinates.y1)*(y-true_coordinates.y1)))
     dist_green := math.sqrt_f32(cast(f32)((x-true_coordinates.x2)*(x-true_coordinates.x2)+(y-true_coordinates.y2)*(y-true_coordinates.y2)))
-    dist_blue := math.sqrt_f32(cast(f32)((x-true_coordinates.x3)*(x-true_coordinates.x3)+(y-true_coordinates.y3)*(y-true_coordinates.y3)))
+    dist_red := math.sqrt_f32(cast(f32)((x-true_coordinates.x3)*(x-true_coordinates.x3)+(y-true_coordinates.y3)*(y-true_coordinates.y3)))
 
     epsilon :: 0.001
 
-    if dist_red < epsilon {
+    if dist_blue < epsilon {
         SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(255, 0, 0))
         return
     }
@@ -590,23 +590,23 @@ SetColor :: proc(width: i32, height: i32, x: i32, y: i32, true_coordinates: Coor
         SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(0, 255, 0))
         return
     }
-    if dist_blue < epsilon {
+    if dist_red < epsilon {
         SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(0, 0, 255))
         return
     }
 
-    weight_red := 1 / dist_red
-    weight_green := 1 / dist_green
     weight_blue := 1 / dist_blue
+    weight_green := 1 / dist_green
+    weight_red := 1 / dist_red
 
     total_weight := weight_red + weight_green + weight_blue
     
     // Normalize weights so they sum to 1
-    red_ratio := weight_red / total_weight
-    green_ratio := weight_green / total_weight
     blue_ratio := weight_blue / total_weight
+    green_ratio := weight_green / total_weight
+    red_ratio := weight_red / total_weight
 
-    SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(cast(i32)(red_ratio * 255), cast(i32)(green_ratio * 255), cast(i32)(blue_ratio * 255)))
+    SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(cast(i32)(blue_ratio * 255), cast(i32)(green_ratio * 255), cast(i32)(red_ratio * 255)))
 }
 
 SetVirtualPixel :: proc(x, y: i32, color: u32) {
