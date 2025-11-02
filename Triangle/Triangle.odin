@@ -4,7 +4,6 @@ import fmt "core:fmt"
 import runtime "base:runtime"
 import win32 "core:sys/windows"
 import "core:math"
-import "core:time"
 import mem "core:mem"
 
 TRANSPARENT :: 1
@@ -22,7 +21,6 @@ Framebuffer :: struct {
 
 framebuffer: Framebuffer
 
-// Structure to hold the three coordinate pairs
 Coordinates :: struct {
     x1, y1: f32,
     x2, y2: f32,
@@ -35,11 +33,10 @@ Coords_i32 :: struct {
         x3, y3: i32,
 }
 
-// Global to store coordinates entered by user
 user_coords: Coordinates
-has_coords := false  // Flag to track if we have valid coordinates
+has_coords := false
 
-// Control IDs for the dialog box
+// Dialog control IDs
 IDC_EDIT_X1 :: 1001
 IDC_EDIT_Y1 :: 1002
 IDC_EDIT_X2 :: 1003
@@ -50,18 +47,18 @@ IDC_OK :: 1007
 IDC_CANCEL :: 1008
 
 main :: proc() {
-    // Step 1: Get instance handle
     instance := win32.GetModuleHandleW(nil)
     
-    // Step 2: Define and fill window class
+    // Register main window class
     wc: win32.WNDCLASSW
     wc.lpfnWndProc = window_proc
     wc.hInstance = cast(win32.HINSTANCE)instance
     wc.lpszClassName = cast(cstring16)"PixelPainterWindowClass"
     wc.hCursor = win32.LoadCursorW(nil, transmute(win32.LPCWSTR)win32.IDC_ARROW)
-    wc.hbrBackground = cast(win32.HBRUSH)cast(uintptr)(win32.COLOR_BACKGROUND + 1)  // Background color
+    wc.hbrBackground = cast(win32.HBRUSH)cast(uintptr)(win32.COLOR_BACKGROUND + 1)
     wc.style = win32.CS_HREDRAW | win32.CS_VREDRAW
 
+    // Register coordinate input dialog class
     wc2: win32.WNDCLASSW
     wc2.lpfnWndProc = coords_window_proc
     wc2.hInstance = cast(win32.HINSTANCE)instance
@@ -69,39 +66,34 @@ main :: proc() {
     wc2.hCursor = win32.LoadCursorW(nil, transmute(win32.LPCWSTR)win32.IDC_ARROW)
     wc2.hbrBackground = cast(win32.HBRUSH)cast(uintptr)(win32.COLOR_WINDOW+1)
 
-    // Step 3: Register the window class
     win32.RegisterClassW(&wc)
     win32.RegisterClassW(&wc2)
     
-    // Step 4: Create the window
     main_window_handle = win32.CreateWindowExW(
         0,                              // dwExStyle: Extended style (0 = none)
-        "PixelPainterWindowClass",             // lpClassName: Class name (must match registered)
+        "PixelPainterWindowClass",      // lpClassName: Class name (must match registered)
         "Pixel Painter",                // lpWindowName: Window title text
-        win32.WS_OVERLAPPEDWINDOW,     // dwStyle: Window style flags
-        win32.CW_USEDEFAULT,           // x: X position (CW_USEDEFAULT = let Windows decide)
-        win32.CW_USEDEFAULT,           // y: Y position
-        800,                           // nWidth: Window width in pixels
+        win32.WS_OVERLAPPEDWINDOW,      // dwStyle: Window style flags
+        win32.CW_USEDEFAULT,            // x: X position (CW_USEDEFAULT = let Windows decide)
+        win32.CW_USEDEFAULT,            // y: Y position
+        800,                            // nWidth: Window width in pixels
         600,                            // nHeight: Window height in pixels
         nil,                            // hWndParent: Parent window (nil = no parent)
         nil,                            // hMenu: Menu handle (nil = no menu)
-        cast(win32.HINSTANCE)instance,                       // hInstance: Your app instance
+        cast(win32.HINSTANCE)instance,  // hInstance: Your app instance
         nil,                            // lpParam: Creation data (nil = none)
     )
 
     if main_window_handle == nil {
-    // Window creation failed
-    // In a real application, you might want to log why it failed
-    // or display an error message
+    // Better error handling could be added, but it is too much work to do with WindowsAPI
     fmt.println("Failed to create window!")
     return
     }
-
-    // Step 5: Show the window
+    
     win32.ShowWindow(main_window_handle, win32.SW_SHOW)
     win32.UpdateWindow(main_window_handle)
     
-    // Step 6: Message loop
+    // Message loop - basically the main loop
     msg: win32.MSG
     for cast(bool)win32.GetMessageW(&msg, nil, 0, 0) {
         win32.TranslateMessage(&msg)
@@ -117,9 +109,10 @@ window_proc :: proc "stdcall" (
 ) -> win32.LRESULT {
     context = runtime.default_context()
     
-    // Handle messages here
+    // Handling the msg from the message loop
     switch msg {
         case win32.WM_KEYDOWN:
+            // T key: Opens coordinate input dialog
             if wparam == 'T' {
                 style := win32.WS_OVERLAPPEDWINDOW & ~win32.WS_THICKFRAME & ~win32.WS_MAXIMIZEBOX & ~win32.WS_MINIMIZEBOX
                 style |= win32.WS_VISIBLE
@@ -139,6 +132,7 @@ window_proc :: proc "stdcall" (
                 )
             }
 
+            // R key: Remove triangle
             if wparam == 'R' {
                 has_coords = false
                 win32.InvalidateRect(hwnd, nil, true)
@@ -146,20 +140,24 @@ window_proc :: proc "stdcall" (
             }
 
             return 0
-
+        
+        // What happens in the main screen
         case win32.WM_PAINT:
             ps: win32.PAINTSTRUCT
             hdc := win32.BeginPaint(hwnd, &ps)  // Get device context
 
+            // Making screen reactive (for changes in screen size)
             rect: win32.RECT
             win32.GetClientRect(hwnd, &rect)
             width := rect.right
             height := rect.bottom
 
+            // Initialize framebuffer
             framebuffer.width = width
             framebuffer.height = height
             framebuffer.pixels = make([]VirtualPixel, width * height)
 
+            // Draw UI text (in a virtual framebuffer)
             text := "Press T to draw triangle"
 
             draw_text(20, 20, text, win32.RGB(255, 255, 255))
@@ -168,17 +166,20 @@ window_proc :: proc "stdcall" (
 
             draw_text(20, 40, text, win32.RGB(255, 255, 255))
 
+            // Draw coordinate grid
             draw_coordinates(hdc, width, height)
 
+            // Draw triangle if coordinates have been entered
             if has_coords {
                 draw_triangle(width, height)
             }
 
+            // Render framebuffer to screen
             draw_framebuffer(hdc)
 
             delete(framebuffer.pixels)
 
-            win32.EndPaint(hwnd, &ps)  // Release device context
+            win32.EndPaint(hwnd, &ps)
             return 0
     
         case win32.WM_DESTROY:
@@ -186,8 +187,6 @@ window_proc :: proc "stdcall" (
             return 0
     }
 
-
-    
     return win32.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
@@ -203,20 +202,18 @@ coords_window_proc :: proc "stdcall" (
         case win32.WM_CTLCOLORSTATIC:
             hdc := cast(win32.HDC)wparam
 
-            // Make background transparent
+            // Make background transparent for labels (statics)
             win32.SetBkMode(hdc, cast(win32.BKMODE)TRANSPARENT)
-
-            // Return a null brush so background isn't painted
             return cast(win32.LRESULT)cast(uintptr)win32.GetStockObject(win32.NULL_BRUSH)
+
         case win32.WM_CREATE:
-            // Create labels and edit fields
+            // Create input fields for triangle vertices
             win32.CreateWindowExW(0, "STATIC", "X1:", win32.WS_VISIBLE|win32.WS_CHILD,
                 10,10, 20,20, hwnd, nil, nil, nil)
             x1_edit := win32.CreateWindowExW(0, "EDIT", "", win32.WS_VISIBLE|win32.WS_CHILD|win32.WS_BORDER,
                 40,10, 50,20, hwnd, cast(win32.HMENU)cast(uintptr)IDC_EDIT_X1, nil, nil)
                 win32.SendMessageW(x1_edit, win32.EM_LIMITTEXT, 6, 0)
                 win32.SetWindowTextW(x1_edit, cast(cstring16)"0.0")
-
 
             win32.CreateWindowExW(0, "STATIC", "Y1:", win32.WS_VISIBLE|win32.WS_CHILD,
                 100,10, 20,20, hwnd, nil, nil, nil)
@@ -225,7 +222,6 @@ coords_window_proc :: proc "stdcall" (
                 win32.SendMessageW(y1_edit, win32.EM_LIMITTEXT, 6, 0)
                 win32.SetWindowTextW(y1_edit, cast(cstring16)"0.0")
 
-            // X2, Y2 (offset +30 vertically)
             win32.CreateWindowExW(0, "STATIC", "X2:", win32.WS_VISIBLE|win32.WS_CHILD,
                 10,40, 20,20, hwnd, nil, nil, nil)
             x2_edit := win32.CreateWindowExW(0, "EDIT", "", win32.WS_VISIBLE|win32.WS_CHILD|win32.WS_BORDER,
@@ -240,7 +236,6 @@ coords_window_proc :: proc "stdcall" (
                 win32.SendMessageW(y2_edit, win32.EM_LIMITTEXT, 6, 0)
                 win32.SetWindowTextW(y2_edit, cast(cstring16)"0.0")
 
-            // X3, Y3 (offset +30 vertically)
             win32.CreateWindowExW(0, "STATIC", "X3:", win32.WS_VISIBLE|win32.WS_CHILD,
                 10,70, 20,20, hwnd, nil, nil, nil)
             x3_edit := win32.CreateWindowExW(0, "EDIT", "", win32.WS_VISIBLE|win32.WS_CHILD|win32.WS_BORDER,
@@ -267,9 +262,10 @@ coords_window_proc :: proc "stdcall" (
             return 0
 
         case win32.WM_COMMAND:
-            id := cast(i32)wparam & 0xFFFF        // LOWORD = control ID
+            id := cast(i32)wparam & 0xFFFF              // LOWORD = control ID
             notify := (cast(u32)wparam >> 16) & 0xFFFF  // HIWORD = notification code
 
+            // Validate input as user types (clamp to -10 to 10 range)
             if notify == win32.EN_CHANGE {
                 buf: [16]u16
                 win32.GetWindowTextW(win32.GetDlgItem(hwnd, id), &buf[0], len(buf))
@@ -277,8 +273,8 @@ coords_window_proc :: proc "stdcall" (
                 ok: bool
                 val := parse_wide_float(&buf[0], &ok)
 
+                // Update the edit box if value is invalid
                 if !ok {
-                    // Update the edit box if value changed
                     ws := wide_string_from_defaults(val)
                     win32.SetWindowTextW(win32.GetDlgItem(hwnd, id), cstring16(&ws[0]))
                     win32.SendMessageW(win32.GetDlgItem(hwnd, id), win32.EM_SETSEL, 0, cast(win32.LPARAM)(-1))
@@ -295,6 +291,7 @@ coords_window_proc :: proc "stdcall" (
                 }
             }
 
+            // OK button: Read coordinates and trigger redraw
             if id == IDC_OK && notify == win32.BN_CLICKED {
                 buf: [16]u16
 
@@ -312,8 +309,9 @@ coords_window_proc :: proc "stdcall" (
                 user_coords.y3 = parse_wide_float(&buf[0])
 
                 has_coords = true
-                parent := main_window_handle              // gets the owner/main window you passed when creating the dialog
-                win32.DestroyWindow(hwnd)                     // close dialog first (or do this after InvalidateRect — either is fine)
+                parent := main_window_handle             // gets the handle for the main window from global variable
+                win32.DestroyWindow(hwnd)
+                // Rebuild main window after OK is clicked and coord window is destroyed
                 if parent != nil {
                     win32.InvalidateRect(parent, nil, true)
                     win32.UpdateWindow(parent)
@@ -321,6 +319,7 @@ coords_window_proc :: proc "stdcall" (
                 return 0
             }
 
+            // Cancel button: Close dialog without saving
             if id == IDC_CANCEL && notify == win32.BN_CLICKED {
                 win32.DestroyWindow(hwnd)
                 return 0
@@ -333,15 +332,16 @@ coords_window_proc :: proc "stdcall" (
     return win32.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+// Parse a wide string (UTF-16) to float, handling negative numbers and decimals
 parse_wide_float :: proc(pointer: ^u16, ok: ^bool = nil) -> f32 {
-    // Skip leading whitespace
-
     p: ^u16 =  pointer
 
+    // Skip leading whitespace
     for p^ == ' ' || p^ == '\t' {
         p = mem.ptr_offset(p, 1)
     }
 
+    // Handle sign
     sign: f32 = 1.0
     if p^ == '-' {
         sign = -1.0
@@ -350,6 +350,7 @@ parse_wide_float :: proc(pointer: ^u16, ok: ^bool = nil) -> f32 {
         p = mem.ptr_offset(p, 1)
     }
 
+    // Entry of a sign is not considered invalid input
     if p^ == 0 {
         if ok != nil {
             ok^ = true
@@ -360,14 +361,14 @@ parse_wide_float :: proc(pointer: ^u16, ok: ^bool = nil) -> f32 {
     value: f32 = 0.0
     found_digit := false
 
-    // Integer part
+    // Parse integer part
     for p^ >= '0' && p^ <= '9' {
         found_digit = true
         value = value * 10.0 + f32(p^ - '0')
         p = mem.ptr_offset(p, 1)
     }
 
-    // Fraction part
+    // Parse fractional part
     if p^ == '.' {
         p = mem.ptr_offset(p, 1)
         place: f32 = 0.1
@@ -380,6 +381,7 @@ parse_wide_float :: proc(pointer: ^u16, ok: ^bool = nil) -> f32 {
         }
     }
 
+    // Constrain to decimal input only
     if p^ == 0 {
         if ok != nil {
             ok^ = found_digit
@@ -394,6 +396,8 @@ parse_wide_float :: proc(pointer: ^u16, ok: ^bool = nil) -> f32 {
     }
 }
 
+// Convert a float to a wide string (UTF-16)
+// Only integer part is needed for this program
 wide_string_from_defaults :: proc(value: f32) -> [32]u16 {
     buf: [32]u16
     idx := 0
@@ -429,16 +433,19 @@ wide_string_from_defaults :: proc(value: f32) -> [32]u16 {
     return buf
 }
 
+// Draw coordinate axes and labels
 draw_coordinates :: proc(hdc: win32.HDC, width: i32, height: i32) {
-
+    // Draw horizontal axis
     for x: i32 = 0; x < width; x+=1 {
         SetVirtualPixel(x, height/2, win32.RGB(255, 255, 255))
     }
 
+    // Draw vertical axis
     for y: i32 = 0; y < height; y+=1 {
         SetVirtualPixel(width/2, y, win32.RGB(255, 255, 255))
     }
 
+    // Draw horizontal axis labels (-9 to 9, skipping -10, 0, 10)
     current_coord : f32 = -10
 
     for x: f32 = 0; x < cast(f32)width; x+= (cast(f32)width)/20.0 {
@@ -449,8 +456,12 @@ draw_coordinates :: proc(hdc: win32.HDC, width: i32, height: i32) {
         
         i32_x := cast(i32)x
         text := fmt.tprintf("%i", cast(i8)current_coord)
+
+        // Draw tick marks
         SetVirtualPixel(i32_x, (height/2) - 1, win32.RGB(255, 255, 255))
         SetVirtualPixel(i32_x, (height/2) + 1, win32.RGB(255, 255, 255))
+
+        // Draw labels
         if current_coord > 0 {
             draw_text(i32_x - 2, (height/2) + 7, text, win32.RGB(255, 255, 255))
         } else {
@@ -459,6 +470,7 @@ draw_coordinates :: proc(hdc: win32.HDC, width: i32, height: i32) {
         current_coord += 1
     }
     
+    // Same but for vertical axis
     current_coord = 10
 
     for y: f32 = 0; y < cast(f32)height; y+= (cast(f32)height)/20.0 {
@@ -469,8 +481,10 @@ draw_coordinates :: proc(hdc: win32.HDC, width: i32, height: i32) {
         
         i32_y := cast(i32)y
         text := fmt.tprintf("%i", cast(i8)current_coord)
+
         SetVirtualPixel((width/2) - 1, i32_y, win32.RGB(255, 255, 255))
         SetVirtualPixel((width/2) + 1, i32_y, win32.RGB(255, 255, 255))
+
         if current_coord > 0 {
             draw_text((width/2) + 8, i32_y - 3, text, win32.RGB(255, 255, 255))
         } else {
@@ -480,8 +494,9 @@ draw_coordinates :: proc(hdc: win32.HDC, width: i32, height: i32) {
     }
 }
 
+// Draw a filled triangle with color interpolation based on distance from vertices
 draw_triangle :: proc(width: i32, height: i32) {
-    // Select minimum X
+    // Scale user coordinates (-10 to 10) to screen space
     scale_x := (cast(f32)width)/20.0
     scale_y := (cast(f32)height)/20.0
 
@@ -494,6 +509,7 @@ draw_triangle :: proc(width: i32, height: i32) {
         y3 = cast(i32)(user_coords.y3 * scale_y),
     }
 
+    // Define line equations (Ax + By + C = 0) for each edge
     line :: struct {
         A: i32,
         B: i32,
@@ -518,9 +534,13 @@ draw_triangle :: proc(width: i32, height: i32) {
         C = true_coordinates.x2*true_coordinates.y3 - true_coordinates.x3*true_coordinates.y2,
     }
 
+    // Scan bounding box of triangle
     for y := min(true_coordinates.y1, true_coordinates.y2, true_coordinates.y3); y <= max(true_coordinates.y1, true_coordinates.y2, true_coordinates.y3); y += 1 {
         for x := min(true_coordinates.x1, true_coordinates.x2, true_coordinates.x3); x <= max(true_coordinates.x1, true_coordinates.x2, true_coordinates.x3); x += 1 {
+
+            // Check if point is in region between edges 1-2 and 1-3
             if y >= min(true_coordinates.y1,true_coordinates.y2) && y <= max(true_coordinates.y1,true_coordinates.y2) && y >= min(true_coordinates.y1, true_coordinates.y3) && y <= max(true_coordinates.y1, true_coordinates.y3) {
+                // Handle horizontal edges (A = 0)
                 if line1_2.A == 0 {
                     if (line1_2.A * x + line1_2.B * y + line1_2.C == 0 && x > min(true_coordinates.x1, true_coordinates.x2) && x < max (true_coordinates.x1, true_coordinates.x2)) {
                         SetColor(width, height, x, y, true_coordinates)
@@ -533,10 +553,13 @@ draw_triangle :: proc(width: i32, height: i32) {
                     }
                     continue
                 }
+                // Fill pixels between the two edges horizontally
                 if x >= min((-line1_2.B * y - line1_2.C) / line1_2.A, (-line1_3.B * y - line1_3.C) / line1_3.A) && x <= max((-line1_2.B * y - line1_2.C) / line1_2.A, (-line1_3.B * y - line1_3.C) / line1_3.A) {
                     SetColor(width, height, x, y, true_coordinates)
                 }
             }
+
+            // Same but for the other two sets of edges
             if y >= min(true_coordinates.y1,true_coordinates.y2) && y <= max(true_coordinates.y1,true_coordinates.y2) && y >= min(true_coordinates.y2, true_coordinates.y3) && y <= max(true_coordinates.y2, true_coordinates.y3) {
                 if line1_2.A == 0 {
                     if (line1_2.A * x + line1_2.B * y + line1_2.C == 0  && x > min(true_coordinates.x1, true_coordinates.x2) && x < max (true_coordinates.x1, true_coordinates.x2)) {
@@ -554,6 +577,7 @@ draw_triangle :: proc(width: i32, height: i32) {
                     SetColor(width, height, x, y, true_coordinates)
                 }
             }
+
             if y >= min(true_coordinates.y1,true_coordinates.y3) && y <= max(true_coordinates.y1,true_coordinates.y3) && y >= min(true_coordinates.y2, true_coordinates.y3) && y <= max(true_coordinates.y2, true_coordinates.y3) {
                 if line1_3.A == 0 {
                     if (line1_3.A * x + line1_3.B * y + line1_3.C == 0  && x > min(true_coordinates.x1, true_coordinates.x3) && x < max (true_coordinates.x1, true_coordinates.x3)) {
@@ -575,11 +599,15 @@ draw_triangle :: proc(width: i32, height: i32) {
     }
 }
 
+// Calculate pixel color using inverse distance weighting from vertices
+// Vertex 1 = Blue, Vertex 2 = Green, Vertex 3 = Red
 SetColor :: proc(width: i32, height: i32, x: i32, y: i32, true_coordinates: Coords_i32) {
+    // Calculate Euclidean distance to each vertex
     dist_blue := math.sqrt_f32(cast(f32)((x-true_coordinates.x1)*(x-true_coordinates.x1)+(y-true_coordinates.y1)*(y-true_coordinates.y1)))
     dist_green := math.sqrt_f32(cast(f32)((x-true_coordinates.x2)*(x-true_coordinates.x2)+(y-true_coordinates.y2)*(y-true_coordinates.y2)))
     dist_red := math.sqrt_f32(cast(f32)((x-true_coordinates.x3)*(x-true_coordinates.x3)+(y-true_coordinates.y3)*(y-true_coordinates.y3)))
 
+    // Handling zero and almost zero values for zero division
     epsilon :: 0.001
 
     if dist_blue < epsilon {
@@ -595,20 +623,23 @@ SetColor :: proc(width: i32, height: i32, x: i32, y: i32, true_coordinates: Coor
         return
     }
 
+    // Inverse distance weighting
     weight_blue := 1 / dist_blue
     weight_green := 1 / dist_green
     weight_red := 1 / dist_red
 
+    // Normalize weights so they sum to 1
     total_weight := weight_red + weight_green + weight_blue
     
-    // Normalize weights so they sum to 1
     blue_ratio := weight_blue / total_weight
     green_ratio := weight_green / total_weight
     red_ratio := weight_red / total_weight
 
+    // Set the actual color for the selected value
     SetVirtualPixel(x + width/2, height/2 - y, win32.RGB(cast(i32)(blue_ratio * 255), cast(i32)(green_ratio * 255), cast(i32)(red_ratio * 255)))
 }
 
+// Draw the pixel into the framebuffer
 SetVirtualPixel :: proc(x, y: i32, color: u32) {
     if x < 0 || x >= framebuffer.width || y < 0 || y >= framebuffer.height {
         return
@@ -616,6 +647,7 @@ SetVirtualPixel :: proc(x, y: i32, color: u32) {
     framebuffer.pixels[y * framebuffer.width + x].color = color
 }
 
+// Draw the full framebuffer to screen
 draw_framebuffer :: proc(hdc: win32.HDC) {
     info: win32.BITMAPINFO
     info.bmiHeader.biSize = size_of(win32.BITMAPINFOHEADER)
@@ -636,12 +668,14 @@ draw_framebuffer :: proc(hdc: win32.HDC) {
     )
 }
 
+// Parse the text into chars each with its own box
 draw_text :: proc(x, y: i32, text: string, color: u32) {
     for i in 0..<cast(i32)len(text) {
         draw_char(x + i * 8, y, text[i], color)
     }
 }
 
+// Draw the char with the selected font
 draw_char :: proc(x, y: i32, ch: u8, color: u32) {
     for row: i32 = 0; row < 8; row += 1 {
         line := font8x8_basic[ch][row]
